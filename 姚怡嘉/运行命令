@@ -1,0 +1,7 @@
+前端：
+cd E:/training-demo01/姚怡嘉/frontend
+npm run dev
+
+后端：
+cd E:/training-demo01/姚怡嘉/backend
+python manage.py runserver 8000
