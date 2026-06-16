@@ -39,7 +39,15 @@ export const useUserStore = defineStore('user', {
 
     // 注册
     async register(data) {
-      return await request.post('/user/register/', data)
+      // 字段名转换: 前端驼峰 → 后端蛇形
+      const payload = {
+        username: data.username,
+        phone: data.phone,
+        password: data.password,
+        confirm_password: data.confirmPassword,
+        nickname: data.nickname,
+      }
+      return await request.post('/user/register/', payload)
     },
 
     // 获取个人信息

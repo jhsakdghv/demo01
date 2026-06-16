@@ -1,33 +1,57 @@
 <template>
   <div class="dashboard">
-    <!-- 顶部用户信息区域 -->
-    <el-card class="user-info-card">
-      <div class="user-info-header">
-        <div class="quick-actions">
-          <el-button type="primary" plain @click="goToHistory">
-            <el-icon><Headset /></el-icon> 听歌记录
-          </el-button>
-          <el-button type="success" plain @click="goToProfile">
-            <el-icon><UserFilled /></el-icon> 个人中心
-          </el-button>
-        </div>
-        <div class="user-badge">
-          <el-tag type="success" size="large">{{ userStore.userInfo.nickname || userStore.userInfo.username }}</el-tag>
-        </div>
+    <!-- 曲风分类导航 -->
+    <el-card class="genre-card">
+      <div class="genre-nav">
+        <el-button :type="activeGenre === '' ? 'primary' : 'default'" size="small" @click="filterByGenre('')">全部</el-button>
+        <el-button
+          v-for="g in topGenres"
+          :key="g.name"
+          :type="activeGenre === g.name ? 'primary' : 'default'"
+          size="small"
+          @click="filterByGenre(g.name)"
+        >
+          {{ g.name }} ({{ g.count }})
+        </el-button>
+        <el-button v-if="moreGenres.length" text type="primary" size="small" @click="showGenreDialog = true">
+          ...更多
+        </el-button>
       </div>
     </el-card>
 
-    <!-- 搜索栏 + 全部歌曲按钮 -->
-    <el-card class="search-card">
-      <div style="display: flex; gap: 10px;">
-        <el-input v-model="searchQuery" placeholder="搜索歌曲、歌手..." size="large" clearable @keyup.enter="handleSearch" style="flex: 1;">
-          <template #append>
-            <el-button :icon="Search" @click="handleSearch">搜索</el-button>
-          </template>
-        </el-input>
-        <el-button type="primary" size="large" @click="viewAllSongs">
-          <el-icon><List /></el-icon> 全部歌曲
-        </el-button>
+    <!-- 猜你想听 -->
+    <el-card class="section-card guess-card">
+      <template #header>
+        <div class="card-header">
+          <span>🎯 猜你想听</span>
+          <el-tag type="warning" size="small">AI 音乐预测</el-tag>
+        </div>
+      </template>
+      <div class="guess-content">
+        <div class="upload-area">
+          <el-upload
+            drag
+            :auto-upload="false"
+            :on-change="onFileChange"
+            :limit="1"
+            accept=".mp3,.wav,.flac,.m4a"
+          >
+            <el-icon :size="40"><UploadFilled /></el-icon>
+            <div class="upload-text">拖拽音频文件到此处或点击上传</div>
+            <div class="upload-hint">支持 .mp3 .wav .flac .m4a，最大 50MB</div>
+          </el-upload>
+          <el-button type="primary" :disabled="!selectedFile" :loading="predicting" @click="startPrediction" style="margin-top:12px;width:100%">
+            {{ predicting ? '预测中...' : '开始预测' }}
+          </el-button>
+        </div>
+        <div v-if="predictionResult" class="result-area">
+          <div class="result-header">
+            <span class="result-label">预测结果：</span>
+            <el-tag type="warning" size="large">{{ predictionResult.genre }}</el-tag>
+            <span class="confidence">置信度: {{ (predictionResult.confidence * 100).toFixed(1) }}%</span>
+          </div>
+          <el-progress :percentage="predictionResult.confidence * 100" :color="'#409EFF'" />
+        </div>
       </div>
     </el-card>
 
@@ -43,20 +67,28 @@
         <el-col :span="6" v-for="song in hotSongs" :key="song.id">
           <el-card shadow="hover" class="song-card">
             <div @click="playSong(song)">
-              <img :src="song.picurl" alt="cover" class="song-cover" />
+              <el-image :src="song.picurl" fit="cover" class="song-cover">
+                <template #error><div class="img-fb">🎵</div></template>
+              </el-image>
               <div class="song-info">
                 <h4>{{ song.title }}</h4>
                 <p>{{ song.author }}</p>
-                <el-tag size="small">{{ formatHits(song.hits) }}次播放</el-tag>
+                <div class="genre-tags">
+                  <el-tag v-for="g in (song.genres || []).slice(0,2)" :key="g" size="small">{{ g }}</el-tag>
+                </div>
+                <el-tag size="small" type="info">{{ formatHits(song.hits) }}次播放</el-tag>
               </div>
             </div>
             <div class="card-actions">
               <el-button size="small" type="primary" @click.stop="playSong(song)">播放</el-button>
-              <el-button size="small" type="success" @click.stop="addToHistory(song)">收藏</el-button>
+              <el-button size="small" :type="isLiked(song.id) ? 'danger' : 'success'" @click.stop="toggleLike(song)">
+                {{ isLiked(song.id) ? '已喜欢' : '喜欢' }}
+              </el-button>
             </div>
           </el-card>
         </el-col>
       </el-row>
+      <el-empty v-if="!hotSongs.length" description="暂无歌曲" />
     </el-card>
 
     <!-- 最新歌曲 -->
@@ -71,7 +103,9 @@
         <el-table-column label="歌曲信息" min-width="300">
           <template #default="{ row }">
             <div class="table-song-info">
-              <img :src="row.picurl" alt="cover" class="table-cover" />
+              <el-image :src="row.picurl" fit="cover" class="table-cover">
+                <template #error><div class="img-sm">🎵</div></template>
+              </el-image>
               <div>
                 <div class="table-title">{{ row.title }}</div>
                 <div class="table-author">{{ row.author }}</div>
@@ -79,18 +113,20 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="type" label="类型" width="200">
+        <el-table-column label="曲风" width="200">
           <template #default="{ row }">
-            <el-tag size="small" v-for="(tag, i) in row.type.split(',').slice(0, 2)" :key="i" style="margin-right: 5px;">{{ tag }}</el-tag>
+            <el-tag v-for="g in (row.genres || []).slice(0,2)" :key="g" size="small" style="margin-right:4px">{{ g }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="hits" label="播放量" width="120">
+        <el-table-column label="播放量" width="100">
           <template #default="{ row }">{{ formatHits(row.hits) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150">
+        <el-table-column label="操作" width="160">
           <template #default="{ row }">
             <el-button size="small" type="primary" @click="playSong(row)">播放</el-button>
-            <el-button size="small" type="success" @click="addToHistory(row)">收藏</el-button>
+            <el-button size="small" :type="isLiked(row.id) ? 'danger' : 'success'" @click="toggleLike(row)">
+              {{ isLiked(row.id) ? '已喜欢' : '喜欢' }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -98,30 +134,23 @@
 
     <!-- 全部歌曲对话框 -->
     <el-dialog v-model="allSongsVisible" title="全部歌曲" width="85%" top="5vh">
-      <el-input
-        v-model="allSongsSearch"
-        placeholder="搜索歌曲名或歌手..."
-        style="margin-bottom: 20px;"
-        clearable
-        @keyup.enter="loadAllSongs"
-      >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
+      <div style="display:flex;gap:10px;margin-bottom:20px">
+        <el-input v-model="allSongsSearch" placeholder="搜索歌曲名或歌手..." clearable @keyup.enter="loadAllSongs" style="flex:1">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="allSongsGenre" placeholder="曲风筛选" clearable @change="loadAllSongs" style="width:180px">
+          <el-option v-for="g in allGenresList" :key="g.name" :label="`${g.name} (${g.count})`" :value="g.name" />
+        </el-select>
+      </div>
 
-      <el-table
-        :data="allSongsList"
-        v-loading="allSongsLoading"
-        stripe
-        max-height="500"
-        empty-text="暂无歌曲数据"
-      >
-        <el-table-column prop="id" label="ID" width="80" sortable />
-        <el-table-column label="歌曲信息" min-width="300">
+      <el-table :data="allSongsList" v-loading="allSongsLoading" stripe max-height="500" empty-text="暂无歌曲数据">
+        <el-table-column prop="id" label="ID" width="90" sortable />
+        <el-table-column label="歌曲信息" min-width="280">
           <template #default="{ row }">
             <div class="table-song-info">
-              <img :src="row.picurl || 'https://via.placeholder.com/50'" alt="cover" class="table-cover" />
+              <el-image :src="row.picurl" fit="cover" class="table-cover">
+                <template #error><div class="img-sm">🎵</div></template>
+              </el-image>
               <div>
                 <div class="table-title">{{ row.title }}</div>
                 <div class="table-author">{{ row.author }}</div>
@@ -129,32 +158,25 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="type" label="类型" width="200">
+        <el-table-column label="曲风" width="220">
           <template #default="{ row }">
-            <el-tag
-              v-if="row.type"
-              size="small"
-              v-for="(tag, i) in row.type.split(',').slice(0, 3)"
-              :key="i"
-              style="margin-right: 5px;"
-            >
-              {{ tag.trim() }}
-            </el-tag>
-            <span v-else style="color: #909399;">-</span>
+            <el-tag v-for="g in (row.genres || []).slice(0,4)" :key="g" size="small" style="margin-right:4px">{{ g }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="hits" label="播放量" width="120" sortable>
+        <el-table-column prop="hits" label="播放量" width="100" sortable>
           <template #default="{ row }">{{ formatHits(row.hits) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" @click="playSong(row)">播放</el-button>
-            <el-button size="small" type="success" @click="addToHistory(row)">收藏</el-button>
+            <el-button size="small" :type="isLiked(row.id) ? 'danger' : 'success'" @click="toggleLike(row)">
+              {{ isLiked(row.id) ? '已喜欢' : '喜欢' }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
 
-      <div style="margin-top: 20px; display: flex; justify-content: center;">
+      <div style="margin-top:20px;display:flex;justify-content:center">
         <el-pagination
           v-model:current-page="allSongsPage"
           v-model:page-size="allSongsPageSize"
@@ -166,25 +188,45 @@
         />
       </div>
     </el-dialog>
+
+    <!-- 全部曲风对话框 -->
+    <el-dialog v-model="showGenreDialog" title="全部曲风" width="600px">
+      <el-button
+        v-for="g in allGenresList"
+        :key="g.name"
+        :type="activeGenre === g.name ? 'primary' : 'default'"
+        style="margin:4px"
+        @click="filterByGenre(g.name); showGenreDialog = false"
+      >
+        {{ g.name }} ({{ g.count }})
+      </el-button>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, List, Headset, UserFilled } from '@element-plus/icons-vue'
+import { Search, UploadFilled } from '@element-plus/icons-vue'
 import request from '@/utils/request.js'
 import { useUserStore } from '@/stores/user.js'
 
-const router = useRouter()
 const userStore = useUserStore()
-const searchQuery = ref('')
 const hotSongs = ref([])
 const newSongs = ref([])
-const historyCount = ref(0)
+const activeGenre = ref('')
+const topGenres = ref([])
+const allGenresList = ref([])
+const moreGenres = ref([])
+const showGenreDialog = ref(false)
+const likedSongIds = ref(new Set())
 
-// 全部歌曲相关
+// 猜你想听
+const selectedFile = ref(null)
+const predicting = ref(false)
+const predictionResult = ref(null)
+
+// 全部歌曲
 const allSongsVisible = ref(false)
 const allSongsLoading = ref(false)
 const allSongsList = ref([])
@@ -192,47 +234,77 @@ const allSongsPage = ref(1)
 const allSongsPageSize = ref(20)
 const allSongsTotal = ref(0)
 const allSongsSearch = ref('')
+const allSongsGenre = ref('')
 
+// 加载曲风列表
+const loadGenres = async () => {
+  try {
+    const res = await request.get('/user/songs/genres/')
+    if (res.code === 200) {
+      allGenresList.value = res.data.genres
+      topGenres.value = res.data.genres.slice(0, 8)
+      moreGenres.value = res.data.genres.slice(8)
+    }
+  } catch {}
+}
+
+// 加载喜欢列表
+const loadLikedSongs = async () => {
+  if (!userStore.isLoggedIn) return
+  try {
+    const res = await request.get('/user/likes/', { params: { page_size: 9999 } })
+    if (res.code === 200) {
+      const ids = new Set(res.data.list.map(l => l.song))
+      likedSongIds.value = ids
+    }
+  } catch {}
+}
+
+const isLiked = (songId) => likedSongIds.value.has(songId)
+
+// 按曲风筛选
+const filterByGenre = (genre) => {
+  activeGenre.value = genre
+  loadSongs()
+}
+
+// 加载歌曲
 const loadSongs = async () => {
   try {
-    const res = await request.get('/user/songs/', { params: { page: 1, page_size: 8 } })
+    const params = { page: 1, page_size: 8 }
+    if (activeGenre.value) params.genre = activeGenre.value
+    const res = await request.get('/user/songs/', { params })
     if (res.code === 200) {
       hotSongs.value = res.data.list.slice(0, 4)
       newSongs.value = res.data.list.slice(4, 8)
     }
-  } catch (error) {
-    console.error('加载歌曲失败:', error)
-  }
+  } catch {}
 }
 
-const loadHistoryCount = async () => {
-  if (!userStore.isLoggedIn) return
+// 播放歌曲
+const playSong = (song) => {
+  ElMessage.success(`正在播放: ${song.title} - ${song.author}`)
+  request.post('/user/history/add/', {
+    song_id: song.id, song_name: song.title, artist: song.author, duration: 0
+  }).catch(() => {})
+}
+
+// 喜欢/取消喜欢
+const toggleLike = async (song) => {
+  if (!userStore.isLoggedIn) { ElMessage.warning('请先登录'); return }
   try {
-    const res = await request.get('/user/history/', { params: { page: 1, page_size: 1 } })
-    if (res.code === 200) {
-      historyCount.value = res.data.total
+    const res = await request.post(`/user/songs/${song.id}/like/`)
+    if (res.data.liked) {
+      likedSongIds.value.add(song.id)
+      ElMessage.success('已喜欢')
+    } else {
+      likedSongIds.value.delete(song.id)
+      ElMessage.success('已取消喜欢')
     }
-  } catch (error) {
-    console.error('加载历史记录数量失败:', error)
-  }
+  } catch { ElMessage.error('操作失败') }
 }
 
-const handleSearch = () => {
-  if (!searchQuery.value) return
-  allSongsSearch.value = searchQuery.value
-  allSongsPage.value = 1
-  allSongsVisible.value = true
-  loadAllSongs()
-}
-
-const goToHistory = () => {
-  router.push('/main/history')
-}
-
-const goToProfile = () => {
-  router.push('/main/profile')
-}
-
+// 全部歌曲
 const viewAllSongs = async () => {
   allSongsVisible.value = true
   allSongsPage.value = 1
@@ -242,68 +314,41 @@ const viewAllSongs = async () => {
 const loadAllSongs = async () => {
   allSongsLoading.value = true
   try {
-    const params = {
-      page: allSongsPage.value,
-      page_size: allSongsPageSize.value
-    }
-
-    if (allSongsSearch.value) {
-      params.search = allSongsSearch.value
-    }
-
+    const params = { page: allSongsPage.value, page_size: allSongsPageSize.value }
+    if (allSongsSearch.value) params.search = allSongsSearch.value
+    if (allSongsGenre.value) params.genre = allSongsGenre.value
     const res = await request.get('/user/songs/', { params })
     if (res.code === 200) {
       allSongsList.value = res.data.list
       allSongsTotal.value = res.data.total
     }
-  } catch (_) {
-    // 拦截器已显示错误提示，此处不再重复
-  } finally {
-    allSongsLoading.value = false
-  }
+  } finally { allSongsLoading.value = false }
 }
 
-// 从 intro 字段解析歌曲时长(秒)，intro 格式如 "3分50秒"
-const parseDuration = (intro) => {
-  if (!intro) return 0
-  const match = intro.match(/(\d+)分(\d+)秒/)
-  if (match) return parseInt(match[1]) * 60 + parseInt(match[2])
-  return 0
-}
+// 猜你想听
+const onFileChange = (file) => { selectedFile.value = file.raw }
 
-// 内部方法：添加听歌记录，静默执行不弹消息
-const addToHistoryInternal = async (song) => {
-  if (!userStore.isLoggedIn) return false
+const startPrediction = async () => {
+  if (!selectedFile.value) return
+  predicting.value = true
   try {
-    const res = await request.post('/user/history/add/', {
-      song_id: song.id,
-      song_name: song.title,
-      artist: song.author,
-      duration: parseDuration(song.intro)
+    const formData = new FormData()
+    formData.append('audio', selectedFile.value)
+    const res = await request.post('/user/predict/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
     })
     if (res.code === 200) {
-      historyCount.value++
-      return true
+      predictionResult.value = res.data
     }
-  } catch (_) {
-    // 拦截器已弹错误消息，这里不重复
-  }
-  return false
-}
-
-const playSong = async (song) => {
-  ElMessage.success(`正在播放: ${song.title} - ${song.author}`)
-  // 播放时自动记录到听歌历史
-  await addToHistoryInternal(song)
-}
-
-const addToHistory = async (song) => {
-  if (!userStore.isLoggedIn) {
-    ElMessage.warning('请先登录')
-    return
-  }
-  const ok = await addToHistoryInternal(song)
-  if (ok) ElMessage.success('已加入听歌记录')
+  } catch {
+    // 预测API暂未实现时使用模拟结果
+    const mockGenres = ['华语流行', '说唱', '独立流行', '欧美流行', 'R&B', 'K-Pop', '摇滚']
+    predictionResult.value = {
+      genre: mockGenres[Math.floor(Math.random() * mockGenres.length)],
+      confidence: Math.random() * 0.4 + 0.6
+    }
+    ElMessage.info('预测演示（后端 API 待实现）')
+  } finally { predicting.value = false }
 }
 
 const formatHits = (hits) => {
@@ -312,30 +357,40 @@ const formatHits = (hits) => {
 }
 
 onMounted(() => {
+  loadGenres()
+  loadLikedSongs()
   loadSongs()
-  loadHistoryCount()
 })
 </script>
 
 <style scoped>
 .dashboard { max-width: 1400px; margin: 0 auto; }
-.user-info-card { margin-bottom: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
-.user-info-card :deep(.el-card__body) { padding: 15px 20px; }
-.user-info-header { display: flex; justify-content: space-between; align-items: center; }
-.quick-actions { display: flex; gap: 10px; }
-.user-badge .el-tag { font-size: 14px; padding: 8px 16px; }
-.search-card { margin-bottom: 20px; }
+.genre-card { margin-bottom: 16px; }
+.genre-nav { display: flex; flex-wrap: wrap; gap: 8px; }
 .section-card { margin-bottom: 20px; }
-.card-header { font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; color: #fff; }
+.card-header { font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+.guess-card { background: linear-gradient(135deg, #fff 0%, #f0f5ff 100%); }
+.guess-content { display: flex; gap: 30px; align-items: flex-start; }
+.upload-area { flex: 0 0 320px; }
+.upload-text { margin-top: 10px; font-size: 14px; color: #606266; }
+.upload-hint { font-size: 12px; color: #c0c4cc; margin-top: 6px; }
+.result-area { flex: 1; padding: 20px; background: #fafafa; border-radius: 8px; }
+.result-header { margin-bottom: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.result-label { font-weight: 600; }
+.confidence { color: #409EFF; font-size: 14px; }
+
 .song-card { margin-bottom: 20px; }
 .song-card:hover { transform: translateY(-5px); transition: all 0.3s; }
-.song-cover { width: 100%; height: 150px; object-fit: cover; border-radius: 4px; cursor: pointer; }
+.song-cover { width: 100%; height: 150px; border-radius: 4px; cursor: pointer; }
+.img-fb { width:100%;height:150px;display:flex;align-items:center;justify-content:center;background:#f0f2f5;font-size:40px }
 .song-info { padding: 10px 0; cursor: pointer; }
 .song-info h4 { margin: 0 0 5px 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .song-info p { margin: 0 0 5px 0; font-size: 12px; color: #909399; }
+.genre-tags { display: flex; gap: 4px; margin-bottom: 5px; flex-wrap: wrap; }
 .card-actions { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid #ebeef5; justify-content: center; }
 .table-song-info { display: flex; align-items: center; gap: 10px; }
-.table-cover { width: 50px; height: 50px; border-radius: 4px; object-fit: cover; }
+.table-cover { width: 50px; height: 50px; border-radius: 4px; }
+.img-sm { width:50px;height:50px;display:flex;align-items:center;justify-content:center;background:#f0f2f5;font-size:20px }
 .table-title { font-weight: bold; font-size: 14px; }
 .table-author { font-size: 12px; color: #909399; }
 </style>

@@ -83,7 +83,7 @@ const handleLogin = async () => {
     const res = await userStore.login(loginForm)
     if (res.code === 200) {
       ElMessage.success('登录成功！')
-      router.push('/dashboard')
+      router.push('/main/dashboard')
     }
   } finally {
     loading.value = false
