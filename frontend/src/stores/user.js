@@ -32,6 +32,9 @@ export const useUserStore = defineStore('user', {
       const res = await request.post('/user/login/', data)
       if (res.code === 200) {
         this.setToken(res.data.token)
+        if (res.data.refresh) {
+          localStorage.setItem('refreshToken', res.data.refresh)
+        }
         this.setUserInfo(res.data.user)
       }
       return res
@@ -69,6 +72,7 @@ export const useUserStore = defineStore('user', {
       this.token = ''
       this.userInfo = {}
       localStorage.removeItem('token')
+      localStorage.removeItem('refreshToken')
       localStorage.removeItem('userInfo')
     }
   }
