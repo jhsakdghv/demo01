@@ -27,6 +27,7 @@ HISTORY_CSV = os.path.join(PROJECT_DIR, "generated_listening_history.csv")
 # ==================== 配置参数 ====================
 NUM_USERS = 2000
 MIN_RECORDS_PER_USER = 30
+
 MAX_RECORDS_PER_USER = 120
 
 # 时长分类
